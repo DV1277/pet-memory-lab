@@ -59,7 +59,7 @@ After creating and activating your virtual environment:
 
 All files downloaded when embedding model loads on first use. Memories are store locally in chroma in 'chroma_data/' folder. See **Using memory backend** section below for available function examples.
 
-Running `python memory.py` still seeds those sample facts, asks one question, and prints the nearest memory. Importing `memory.py` does not prompt for input.
+Run `python conversation.py` to try the text conversation in the terminal. Dashboard connection still in progress. Importing `memory.py` does not prompt for input.
 
 ### Run the dashboard
 
@@ -79,6 +79,29 @@ Keyword search lives in `dashboard.py`. It ranks the current `list_facts()` outp
 
 On Windows, activate with `.venv\Scripts\Activate.ps1` in PowerShell instead.
 
+### Run the text conversation
+
+After installing Python dependencies, install and open [Ollama](https://ollama.com/download). From the project folder, run:
+
+```bash
+ollama pull gemma3:4b
+python conversation.py
+```
+
+Keep Ollama runnign while you use the conversation. Type '/quit' to exit
+
+To try it, type `I walk my dog every morning.` and then `yes` to save it.
+Ask `When do I walk my dog?` to get the saved fact back. Then type
+`I walk my dog every evening now.` and confirm the update. The fact keeps
+the same ID, and the next search can find the updated text.
+
+The demo uses the same local Chroma database as the dashboard, so any facts
+you confirm are saved. The embedding model and answer checker download on
+first use.
+
+For dashboard or voice integration, call `handle_turn(message, pending)`
+from `conversation.py`. Start with `pending=None`, display the returned
+`reply`, and pass the returned `pending` into the next turn.
 
 ## Using the memory backend
 

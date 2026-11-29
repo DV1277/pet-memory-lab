@@ -69,13 +69,15 @@ After the install step above:
 streamlit run dashboard.py
 ```
 
-The dashboard saves facts, lists them with ids, and searches the same stored memories with keyword and embedding results side by side. It calls three functions in `memory.py`:
+The app opens on a text thread. Say something to remember, or ask a question. Your words stay on the right and the pet answers on the left. One composer sits at the bottom, with a mic beside Send. If the browser can recognize speech, the words it hears become your bubble. The pet answers in text and does not speak back.
+
+**Memory lab**, linked from the corner, is the working dashboard: add and update forms, the saved list with ids, keyword and embedding results side by side, and the retrieval accuracy table. It calls three functions in `memory.py`:
 
 - `add_fact(fact)` saves one fact and returns `{"id": ..., "fact": ...}`.
 - `list_facts()` returns each saved fact as `{"id": ..., "fact": ...}`.
 - `search_facts(question)` returns the nearest fact as `{"id": ..., "fact": ...}`, or `None` when nothing is saved.
 
-Keyword search lives in `dashboard.py`. It ranks the current `list_facts()` output by overlapping words and does not write to Chroma.
+Keyword search lives in `matching.py`. It ranks the current `list_facts()` output by overlapping words and does not write to Chroma. The thread calls `prepare_turn`, `supports_answer`, and `ask_gemma` in `conversation.py`, so reply wording comes from `gemma3:4b` on local Ollama. `search_facts` still decides whether a match is good enough. When it rejects a match, or keyword and embedding disagree, the thread says “I’m not sure.” and leaves the nearest fact on Memory lab.
 
 On Windows, activate with `.venv\Scripts\Activate.ps1` in PowerShell instead.
 

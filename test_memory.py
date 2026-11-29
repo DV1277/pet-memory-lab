@@ -65,3 +65,13 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(len(facts), 1)
         self.assertEqual(facts[0]["id"], saved["id"])
         self.assertEqual(facts[0]["fact"], "My favorite drink is coffee.")
+
+    def test_related_memory_must_answer_the_requested_detail(self):
+        saved = self.memory.add_fact("I walk my dog every morning.")
+
+        answer = self.memory.search_facts("When do I walk my dog?")
+        self.assertEqual(answer["id"], saved["id"])
+
+        self.assertIsNone(
+            self.memory.search_facts("How far do I walk my dog?")
+        )

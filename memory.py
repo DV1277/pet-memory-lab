@@ -1,11 +1,11 @@
-from sentence_transformers import SentenceTransformer
+from sentence_transformers import SentenceTransformer, CrossEncoder
 import chromadb
 import uuid
 from pathlib import Path
 import numpy as np
 import csv
 import warnings
-import re
+from functools import lru_cache
 
 model = SentenceTransformer("all-MiniLM-L6-v2")
 project_dir = Path(__file__).resolve().parent
@@ -33,8 +33,11 @@ def list_facts():
         memories.append({"id": fact_id, "fact": fact})
     return memories
 
+@lru_cache(maxsize = 1)
+def answer_checker():
+    return CrossEncoder("cross-encoder/qnli-distilroberta-base")
 
-def search_facts(question):
+def find_candidates(question):
     """Return the nearest stored fact and id, none when collection is currently empty"""
     if not isinstance(question, str) or not question.strip():
         raise ValueError("Question must not be blank.")
@@ -42,7 +45,7 @@ def search_facts(question):
     if not any(char.isalnum() for char in question):
         raise ValueError("Question must contain a letter or number.")
     if (collection.count() == 0):
-        return None
+        return []
 
     question_embedding = model.encode(question)
     results = collection.query(query_embeddings = [question_embedding.tolist()], n_results = min(2, collection.count()))
@@ -60,15 +63,26 @@ def search_facts(question):
         })
 
     if not candidates:
-        return None
+        return []
     rerank_texts = ["Question: " + question]
     rerank_texts += ["Answer: " + candidate["fact"] for candidate in candidates]
     rerank_embeddings = model.encode(rerank_texts)
     for index, candidate in enumerate(candidates):
         candidate["rerank_distance"] = float(np.sum((rerank_embeddings[0] - rerank_embeddings[index+1]) **2))
     candidates.sort(key=lambda candidate: candidate["rerank_distance"])
+    return candidates
+
+def search_facts(question):
+    candidates = find_candidates(question)
+    if not candidates:
+        return None
 
     top = candidates[0]
+    if top["distance"] > 1.2:
+        return None
+    support = answer_checker().predict([(question, top["fact"])])[0]
+    if support < 0.9:
+        return None
 
     runner_up = candidates[1] if len(candidates) > 1 else None
     return {"id": top["id"],
@@ -80,6 +94,16 @@ def search_facts(question):
                 if runner_up is not None else None
             ),
         }
+
+def suggest_updates(new_fact):
+    return [
+        {
+            "id": candidate["id"],
+            "old_fact": candidate["fact"],
+            "new_fact": new_fact,
+        }
+        for candidate in find_candidates(new_fact)
+    ]
 
 def update_fact(fact_id, new_fact):
     """Update a stored fact by ID, or return None if the ID doesn't exist."""
@@ -94,6 +118,13 @@ def update_fact(fact_id, new_fact):
                       embeddings = [new_fact_embedding.tolist()])
     sync_facts_csv()
     return {"id": fact_id, "fact": new_fact}
+
+def confirm_update(proposal):
+    fact_id = proposal["id"]
+    stored = collection.get(ids=[fact_id], include=["documents"])
+    if not stored["ids"] or stored["documents"][0] != proposal["old_fact"]:
+        return None
+    return update_fact(fact_id, proposal["new_fact"])
 
 def migrate_numeric_ids(target_collection):
     records = target_collection.get(

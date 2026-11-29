@@ -266,10 +266,9 @@ def render_lab_notes() -> None:
     st.divider()
     st.caption(
         "Distance cutoff: inside search_facts in memory.py. This screen does not set a number. "
-        "The thread asks gemma3:4b to write from a fact when search_facts returns one, "
-        "keyword search ranks that same id first, the question shares a content word with it, "
-        "and supports_answer agrees. A rejected match, a weak nearest fact, or a disagreement "
-        "is “I’m not sure.” on the thread. The nearest fact still appears here."
+        "The thread asks gemma3:4b to write from a fact when search_facts returns one "
+        "and supports_answer agrees. When search_facts rejects the match, or supports_answer "
+        "is false, the thread says “I’m not sure.” The nearest fact still appears here."
     )
     st.caption(REPLY_SOURCE_NOTE)
     st.caption(

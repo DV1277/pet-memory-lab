@@ -5,8 +5,8 @@ This module does not change Carlos's retrieval or model code. It calls
 (Ollama ``gemma3:4b``) and ``search_facts``, ``find_candidates``,
 ``add_fact``, and ``confirm_update`` in ``memory.py``.
 
-The unsure line is fixed. A weak match, a rejected match, or a keyword and
-embedding disagreement is that line, and the nearest fact is not sent to Gemma.
+The unsure line is fixed. It is used when search_facts rejects the match or
+supports_answer is false. That fact is not sent to Gemma.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ import re
 from dataclasses import dataclass
 
 from matching import (
-    LINK_STOPWORDS,
     closest_overlap,
     duplicate_of,
     keyword_match,
@@ -36,51 +35,13 @@ REPLY_SOURCE = "gemma3:4b"
 REPLY_SOURCE_NOTE = (
     "Reply text is written by gemma3:4b through ask_gemma in conversation.py "
     "(local Ollama). The thread also calls classify_intent and supports_answer. "
-    "A weak match, a rejected match, or a keyword and embedding disagreement "
-    "is “I’m not sure.” and that fact is not sent to the model."
+    "“I’m not sure.” is used when search_facts returns nothing or supports_answer "
+    "is false. That fact is not sent to the model."
 )
 
 CHIP_CHANGE = "Change it"
 CHIP_KEEP = "Keep both"
 CHIP_ASK = "Ask again"
-
-_FUNCTION_WORDS = LINK_STOPWORDS | {
-    "my",
-    "me",
-    "is",
-    "am",
-    "do",
-    "does",
-    "did",
-    "to",
-    "of",
-    "in",
-    "on",
-    "it",
-    "an",
-    "or",
-    "if",
-    "so",
-    "be",
-    "at",
-    "by",
-    "can",
-    "could",
-    "would",
-    "will",
-    "should",
-    "shall",
-    "may",
-    "might",
-    "just",
-    "than",
-    "then",
-    "too",
-    "very",
-    "about",
-    "into",
-    "over",
-}
 
 _WRITE_INSTRUCTIONS = (
     "Write one short first-person reply for a pet that remembers facts about its person. "
@@ -196,11 +157,6 @@ def _phrase(text: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", text.casefold()))
 
 
-def _content_overlap(query: str, fact: str) -> bool:
-    shared = set(tokens(query)) & set(tokens(fact))
-    return any(tok not in _FUNCTION_WORDS for tok in shared)
-
-
 def _saved_text(facts: list[dict], fact_id: object) -> str | None:
     for fact in facts:
         if str(fact.get("id")) == str(fact_id):
@@ -252,9 +208,7 @@ def judge(
             hit=_nearest(find_candidates, question),
         )
     saved = _saved_text(facts, hit.get("id"))
-    keyword_id = str(keyword_hits[0].get("id")) if keyword_hits else None
-    agrees = keyword_id is not None and keyword_id == str(hit.get("id"))
-    if saved is None or not agrees or not _content_overlap(question, saved):
+    if not saved:
         return Judgment(status="unsure", keyword_hits=keyword_hits, hit=hit)
     if supports is not None:
         try:

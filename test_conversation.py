@@ -301,21 +301,25 @@ class ConversationTests(unittest.TestCase):
             {"Here's what I remember:", "I remember this:"},
         )
 
-    def test_weak_nearest_fact_is_not_sent_to_the_writer(self):
-        fact = "My dog likes listening to rock music."
+    def test_keyword_tie_still_uses_the_fact_search_accepted(self):
+        hat = "My hat is green."
+        color = "My favorite color is blue."
         backend = FakeBackend()
-        backend.facts.append({"id": "dog", "fact": fact})
-        backend.search_result = {"id": "dog", "fact": fact, "distance": 0.11}
+        backend.facts.extend(
+            [
+                {"id": "a-color", "fact": color},
+                {"id": "b-hat", "fact": hat},
+            ]
+        )
+        backend.search_result = {"id": "b-hat", "fact": hat, "distance": 0.483}
         replies = ScriptedReplies()
-        reply = send("What is my passport number?", backend, replies)
-        self.assertEqual(reply.text, UNSURE_LINE)
-        self.assertEqual(reply.chips, (CHIP_ASK,))
-        self.assertEqual(replies.writes, [])
-        self.assertNotIn(fact, reply.text)
-        self.assertNotIn("dog", reply.text.casefold())
-        self.assertNotIn("rock", reply.text.casefold())
+        reply = send("What color is my hat?", backend, replies)
+        self.assertEqual(reply.kind, "answer")
+        self.assertEqual(replies.writes[-1]["fact"], hat)
+        self.assertIn(hat, reply.text)
+        self.assertNotIn(color, reply.text)
 
-    def test_disagreement_is_not_sent_to_the_writer(self):
+    def test_disagreement_uses_the_fact_search_accepted(self):
         drink = "My favorite drink is matcha."
         music = "My dog likes listening to rock music."
         backend = FakeBackend()
@@ -328,11 +332,10 @@ class ConversationTests(unittest.TestCase):
         backend.search_result = {"id": "a", "fact": drink, "distance": 0.4}
         replies = ScriptedReplies()
         reply = send("What music does my dog like?", backend, replies)
-        self.assertEqual(reply.text, UNSURE_LINE)
-        self.assertEqual(replies.writes, [])
-        self.assertNotIn(drink, reply.text)
+        self.assertEqual(reply.kind, "answer")
+        self.assertEqual(replies.writes[-1]["fact"], drink)
+        self.assertIn(drink, reply.text)
         self.assertNotIn(music, reply.text)
-        self.assertNotIn("matcha", reply.text.casefold())
 
     def test_rejected_support_and_none_stay_unsure(self):
         fact = "My favorite drink is matcha."

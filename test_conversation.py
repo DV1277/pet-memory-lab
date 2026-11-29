@@ -352,6 +352,34 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(replies.writes, [])
         self.assertNotIn("matcha", missing.text.casefold())
 
+    def test_model_down_offers_ask_again_for_the_same_line(self):
+        class Down(ScriptedReplies):
+            def prepare(self, message):
+                self.prepares.append(message)
+                raise ConnectionError("connection refused")
+
+        backend = FakeBackend()
+        replies = Down()
+        reply = send("My favorite drink is matcha.", backend, replies)
+        self.assertEqual(reply.text, LOOKUP_FAILED_LINE)
+        self.assertEqual(reply.chips, (CHIP_ASK,))
+        self.assertNotIn("matcha", reply.text.casefold())
+        again = tap(
+            CHIP_ASK,
+            {
+                "ask_again_text": reply.ask_again_text,
+                "retry_message": reply.retry_message,
+            },
+            backend,
+            replies,
+        )
+        self.assertEqual(again.text, LOOKUP_FAILED_LINE)
+        self.assertEqual(replies.prepares, [
+            "My favorite drink is matcha.",
+            "My favorite drink is matcha.",
+        ])
+        self.assertEqual(backend.facts, [])
+
     def test_lookup_failure_offers_ask_again(self):
         backend = FakeBackend()
         backend.facts.append({"id": "a", "fact": "My favorite drink is matcha."})

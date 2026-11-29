@@ -147,6 +147,7 @@ class Reply:
     pending_crowd: dict | None = None
     pending_clarify: str | None = None
     ask_again_text: str | None = None
+    retry_message: str | None = None
 
 
 @dataclass
@@ -466,7 +467,14 @@ def handle_message(
     try:
         turn = replies.prepare(cleaned)
     except Exception as exc:
-        return _failed(exc)
+        return Reply(
+            text=LOOKUP_FAILED_LINE,
+            chips=(CHIP_ASK,),
+            kind="lookup_failed",
+            error=str(exc),
+            ask_again_text=cleaned,
+            retry_message=cleaned,
+        )
     intent = str(turn.get("intent") or "")
     proposals = turn.get("proposals") or []
     if intent == "recall":
@@ -492,6 +500,9 @@ def chip_reply(chip: str, message: dict, *, facts: list[dict] | None, backend, r
     if chip == CHIP_KEEP:
         return keep_both(message.get("pending_crowd") or {}, facts, backend, replies)
     if chip == CHIP_ASK:
+        retry = str(message.get("retry_message") or "").strip()
+        if retry:
+            return handle_message(retry, facts=facts, backend=backend, replies=replies)
         question = str(message.get("ask_again_text") or "").strip()
         return ask(question, facts, backend, replies)
     raise ValueError(f"Unknown quick reply: {chip}")

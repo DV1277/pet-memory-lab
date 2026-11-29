@@ -177,6 +177,7 @@ def _append_exchange(user_text: str, reply) -> None:
             "pending_crowd": reply.pending_crowd,
             "pending_clarify": reply.pending_clarify,
             "ask_again_text": reply.ask_again_text,
+            "retry_message": reply.retry_message,
         }
     )
     _record_reply(reply)

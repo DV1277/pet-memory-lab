@@ -8,7 +8,8 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
-from memory import add_fact, confirm_update, list_facts, search_facts, update_fact
+from memory import add_fact, confirm_update, list_facts, search_facts, update_fact, answer_checker
+answer_checker()
 from thread_ui import (
     CHIP_ASK,
     COMPOSER_PLACEHOLDER,
@@ -37,6 +38,11 @@ class LiveBackend:
 
     def search_facts(self, question):
         return search_facts(question)
+
+    def search_chat_facts(self, question):
+        from conversation import search_chat_facts
+
+        return search_chat_facts(question)
 
     def confirm_update(self, proposal):
         return confirm_update(proposal)

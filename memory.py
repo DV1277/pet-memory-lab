@@ -37,7 +37,7 @@ def list_facts():
 def answer_checker():
     return CrossEncoder("cross-encoder/qnli-distilroberta-base")
 
-def find_candidates(question):
+def find_candidates(question, limit=2, where_document=None):
     """Return the nearest stored fact and id, none when collection is currently empty"""
     if not isinstance(question, str) or not question.strip():
         raise ValueError("Question must not be blank.")
@@ -48,7 +48,7 @@ def find_candidates(question):
         return []
 
     question_embedding = model.encode(question)
-    results = collection.query(query_embeddings = [question_embedding.tolist()], n_results = min(2, collection.count()))
+    results = collection.query(query_embeddings = [question_embedding.tolist()], n_results = min(limit, collection.count()), where_document=where_document)
 
     candidates = []
     for fact_id, fact, distance in zip(
@@ -72,19 +72,26 @@ def find_candidates(question):
     candidates.sort(key=lambda candidate: candidate["rerank_distance"])
     return candidates
 
-def search_facts(question):
+def search_facts(question, *, support_cutoff=0.9, max_checked=1):
+    """Find a candidate that answers the question using the requested cutoff."""
     candidates = find_candidates(question)
     if not candidates:
         return None
 
-    top = candidates[0]
-    if top["distance"] > 1.2:
-        return None
-    support = answer_checker().predict([(question, top["fact"])])[0]
-    if support < 0.9:
+    top = None
+    for candidate in candidates[:max_checked]:
+        if candidate["distance"] > 1.2:
+            continue
+
+        support = answer_checker().predict([(question, candidate["fact"])])[0]
+        if support >= support_cutoff:
+            top = candidate
+            break
+
+    if top is None:
         return None
 
-    runner_up = candidates[1] if len(candidates) > 1 else None
+    runner_up = candidates[1] if top is candidates[0] and len(candidates) > 1 else None
     return {"id": top["id"],
             "fact": top["fact"],
             "distance": top["distance"],

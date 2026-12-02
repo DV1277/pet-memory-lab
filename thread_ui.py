@@ -1,13 +1,4 @@
-"""Pet thread for the approved conversation screen.
-
-This module does not change Carlos's retrieval or model code. It calls
-``prepare_turn``, ``supports_answer``, and ``ask_gemma`` in ``conversation.py``
-(Ollama ``gemma3:4b``) and ``search_facts``, ``find_candidates``,
-``add_fact``, and ``confirm_update`` in ``memory.py``.
-
-The unsure line is fixed. It is used when search_facts rejects the match or
-supports_answer is false. That fact is not sent to Gemma.
-"""
+"""Pet chat routes saved-memory questions and writes replies with local Gemma."""
 
 from __future__ import annotations
 
@@ -33,10 +24,9 @@ COMPOSER_PLACEHOLDER = "Tell me something, or ask me."
 
 REPLY_SOURCE = "gemma3:4b"
 REPLY_SOURCE_NOTE = (
-    "Reply text is written by gemma3:4b through ask_gemma in conversation.py "
-    "(local Ollama). The thread also calls classify_intent and supports_answer. "
-    "“I’m not sure.” is used when search_facts returns nothing or supports_answer "
-    "is false. That fact is not sent to the model."
+    "Pip uses local Gemma to answer from the saved facts. It can retry a "
+    "question about you against first-person memories when the first match "
+    "looks like it is about someone else."
 )
 
 CHIP_CHANGE = "Change it"
@@ -208,9 +198,9 @@ def judge(
             hit=_nearest(find_candidates, question),
         )
     saved = _saved_text(facts, hit.get("id"))
-    if not saved:
+    if not saved or ("answer" in hit and saved != str(hit.get("fact", "")).strip()):
         return Judgment(status="unsure", keyword_hits=keyword_hits, hit=hit)
-    if supports is not None:
+    if supports is not None and "answer" not in hit:
         try:
             supported = supports(question, saved)
         except Exception as exc:
@@ -252,10 +242,11 @@ def _say(replies, kind: str, fact: str, user_message: str) -> tuple[str | None, 
 def ask(question: str, facts: list[dict] | None, backend, replies) -> Reply:
     if facts is None:
         return _failed(RuntimeError("Saved memories could not be loaded."), question=question, ask_again=True)
+    chat_search = getattr(backend, "search_chat_facts", None)
     judged = judge(
         question,
         facts,
-        backend.search_facts,
+        chat_search or backend.search_facts,
         find_candidates=getattr(backend, "find_candidates", None),
         supports=replies.supports,
     )
@@ -285,9 +276,12 @@ def ask(question: str, facts: list[dict] | None, backend, replies) -> Reply:
             status="unsure",
             ask_again_text=question,
         )
-    text, error = _say(replies, "answer", judged.quote, question)
-    if error is not None:
-        return _failed(error, question=question, ask_again=True)
+    if chat_search and "answer" in judged.hit:
+        text = judged.hit["answer"]
+    else:
+        text, error = _say(replies, "answer", judged.quote, question)
+        if error is not None:
+            return _failed(error, question=question, ask_again=True)
     return Reply(
         text=text or "",
         chips=(CHIP_ASK,),

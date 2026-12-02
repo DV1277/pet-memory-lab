@@ -40,7 +40,9 @@ def tokens(text: str) -> list[str]:
 
 
 def normalized_key(text: str) -> str:
-    return " ".join(sorted(set(tokens(text))))
+    # Word order and single-letter subjects matter: "Luna likes Astro" is
+    # different from "Astro likes Luna", and "I like tea" from "like tea".
+    return " ".join(re.findall(r"[^\W_]+", str(text).casefold()))
 
 
 def keyword_match(query: str, facts: list[dict]) -> list[dict]:

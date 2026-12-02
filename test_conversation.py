@@ -247,6 +247,29 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(backend.facts, [])
         self.assertEqual(replies.prepares, [])
 
+    def test_reversed_subjects_can_be_kept_as_distinct_memories(self):
+        backend = FakeBackend()
+        replies = ScriptedReplies()
+        send("Luna likes Astro.", backend, replies)
+        crowd = send("Astro likes Luna.", backend, replies)
+        self.assertEqual(crowd.kind, "crowd")
+        kept = tap(CHIP_KEEP, {"pending_crowd": crowd.pending_crowd}, backend, replies)
+        self.assertEqual(kept.kind, "kept_both")
+        self.assertEqual([fact["fact"] for fact in backend.facts],
+                         ["Luna likes Astro.", "Astro likes Luna."])
+
+    def test_stale_confirmation_does_not_overwrite_a_newer_edit(self):
+        backend = FakeBackend()
+        backend.facts.append({"id": "a", "fact": "My favorite drink is coffee."})
+        replies = ScriptedReplies()
+        reply = tap(CHIP_CHANGE, {"pending_crowd": {
+            "id": "a", "old_fact": "My favorite drink is matcha.",
+            "new_text": "My favorite drink is tea.",
+        }}, backend, replies)
+        self.assertEqual(reply.kind, "lookup_failed")
+        self.assertEqual(backend.updates, [])
+        self.assertEqual(backend.facts[0]["fact"], "My favorite drink is coffee.")
+
     def test_ambiguous_line_asks_once_then_remember_or_ask(self):
         backend = FakeBackend()
         replies = ScriptedReplies()

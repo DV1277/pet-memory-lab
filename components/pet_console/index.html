@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="style.css">
+  <title>Pip's room</title>
+</head>
+<body>
+  <main id="console" class="pet-console">
+    <section class="room" aria-label="Your pet's room">
+      <div class="room-heading"><span id="room-name">Pip's place</span><span class="room-note">A little room. A good listener.</span></div>
+      <canvas id="pet-canvas" width="320" height="190" role="img" aria-label="Pip, a ginger pixel cat, sitting in a cozy green room"></canvas>
+      <div class="room-footer">
+        <div class="state" role="status" aria-live="polite"><span class="state-mark" id="state-mark" aria-hidden="true"></span><span id="state-text">Ready to chat</span></div>
+        <button id="pet-button" class="pet-button" type="button">Pet Pip</button>
+      </div>
+    </section>
+    <form id="message-form" class="composer">
+      <div class="field-label"><label for="message">Your message</label><span id="input-mode">Type or use your voice</span></div>
+      <textarea id="message" rows="2" maxlength="4000" placeholder="Tell Pip something about you…" aria-describedby="message-help" spellcheck="true"></textarea>
+      <div class="compose-actions">
+        <button id="talk" class="talk-button" type="button" aria-pressed="false"><span class="mic-icon" aria-hidden="true"></span><span id="talk-label">Talk</span></button>
+        <span id="message-help" class="message-help">Enter to send · Shift + Enter for a new line</span>
+        <button id="send" class="send-button" type="submit">Send <span aria-hidden="true">↗</span></button>
+      </div>
+      <div id="notice" class="notice" role="status" hidden></div>
+    </form>
+    <div class="voice-controls" aria-label="Spoken reply controls">
+      <label class="voice-toggle"><input type="checkbox" id="voice-enabled"><span>Voice replies</span></label>
+      <button id="read-reply" class="text-button" type="button" disabled>Read reply</button>
+      <button id="stop-audio" class="text-button" type="button" disabled>Stop audio</button>
+    </div>
+    <div id="suggestions" class="suggestions" aria-label="Ideas to start a conversation">
+      <span>Try a little introduction</span>
+      <button type="button" data-draft="My favorite drink is matcha.">My favorite drink is…</button>
+    </div>
+  </main>
+  <script src="pet.js"></script>
+  <script src="console.js"></script>
+</body>
+</html>

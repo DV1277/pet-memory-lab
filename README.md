@@ -59,17 +59,35 @@ After creating and activating your virtual environment:
 
 All files downloaded when embedding model loads on first use. Memories are store locally in chroma in 'chroma_data/' folder. See **Using memory backend** section below for available function examples.
 
-Run `python conversation.py` to try the text conversation in the terminal. Dashboard connection still in progress. Importing `memory.py` does not prompt for input.
+Run `python conversation.py` to try the text conversation in the terminal. The dashboard is connected to the same backend. Importing `memory.py` does not prompt for input.
 
 ### Run the dashboard
 
-After the install step above:
+The conversation requires local Ollama and `gemma3:4b`. On macOS, install Ollama with `brew install ollama` if it is missing. Start the model server in a separate terminal:
 
 ```bash
-streamlit run dashboard.py
+ollama serve
 ```
 
-The app opens on a text thread. Say something to remember, or ask a question. Your words stay on the right and the pet answers on the left. One composer sits at the bottom, with a mic beside Send. If the browser can recognize speech, the words it hears become your bubble. The pet answers in text and does not speak back.
+Then, from the project folder with the virtual environment activated:
+
+```bash
+ollama pull gemma3:4b
+python -c 'import memory; memory.answer_checker(); print("Retrieval models ready")'
+streamlit run dashboard.py --server.address 127.0.0.1 --server.port 8501
+```
+
+Open http://127.0.0.1:8501. Ollama serves the conversation model at http://127.0.0.1:11434; Chroma runs inside the Python app and needs no separate server. The first setup downloads Gemma, MiniLM, and the answer checker. Once cached, use `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 streamlit run dashboard.py` to avoid Hugging Face network checks during a demo. Keep Ollama running.
+
+The app opens on Pip's pixel-art room beside your conversation, with a parchment and green theme inspired by Headcount:One. Type a message or use **Talk** to create an editable transcript, then choose **Send**. **Pet Pip** triggers a local reaction. **Read reply** speaks the latest answer; **Voice replies** opts into automatic speech for future answers and **Stop audio** cancels playback. Voice replies start off. **Talk** records up to 30 seconds in the browser and transcribes it on this computer with faster-whisper, so voice input works offline and in browsers like Brave that block cloud speech recognition. Download the speech model once (about 145 MB):
+
+```bash
+python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-base.en', local_dir='models/whisper-base.en')"
+```
+
+Microphone permission is required; text chat is always available. Spoken replies use the browser's built-in speech synthesis.
+
+The layout stacks on narrow screens. Kenny's user-right/pet-left conversation, update confirmations, and Memory lab remain connected to the same backend. See [UI_PLAN.md](UI_PLAN.md) for the design reference, phase ownership, event contract, and verification record.
 
 **Memory lab**, linked from the corner, is the working dashboard: add and update forms, the saved list with ids, keyword and embedding results side by side, and the retrieval accuracy table. It calls three functions in `memory.py`:
 
@@ -77,7 +95,16 @@ The app opens on a text thread. Say something to remember, or ask a question. Yo
 - `list_facts()` returns each saved fact as `{"id": ..., "fact": ...}`.
 - `search_facts(question)` returns the nearest fact as `{"id": ..., "fact": ...}`, or `None` when nothing is saved.
 
-Keyword search lives in `matching.py`. It ranks the current `list_facts()` output by overlapping words and does not write to Chroma. The thread calls `prepare_turn`, `supports_answer`, and `ask_gemma` in `conversation.py`, so reply wording comes from `gemma3:4b` on local Ollama. `search_facts` still decides whether a match is good enough. When it rejects a match, or keyword and embedding disagree, the thread says “I’m not sure.” and leaves the nearest fact on Memory lab.
+Keyword search lives in `matching.py`. It ranks the current `list_facts()` output by overlapping words and does not write to Chroma. The thread calls `prepare_turn`, `supports_answer`, and `ask_gemma` in `conversation.py`, so reply wording comes from `gemma3:4b` on local Ollama. `search_facts` checks the nearest candidates using re-ranking, a distance cutoff of 1.2, and an answer-support score of at least 0.9. The thread says “I’m not sure.” if retrieval rejects the match or Gemma's support check rejects it. Keyword disagreement alone does not reject an accepted answer. Memory lab can show the nearest candidate for inspection.
+
+### Verify the demo
+
+```bash
+python -m unittest test_memory test_conversation test_ui_events -v
+python scripts/check_demo.py
+```
+
+The second command exercises the real models through Streamlit: save, recall, confirm an update, recall the changed detail, reject unsupported questions, navigate both screens, and check persistence from another process. It uses a temporary database and does not change your saved memories. Ollama must be running with Gemma downloaded. These checks are smoke tests, not a measured project-wide retrieval accuracy claim.
 
 On Windows, activate with `.venv\Scripts\Activate.ps1` in PowerShell instead.
 
@@ -90,7 +117,7 @@ ollama pull gemma3:4b
 python conversation.py
 ```
 
-Keep Ollama runnign while you use the conversation. Type '/quit' to exit
+Keep Ollama running while you use the conversation. Type '/quit' to exit.
 
 To try it, type `I walk my dog every morning.` and then `yes` to save it.
 Ask `When do I walk my dog?` to get the saved fact back. Then type

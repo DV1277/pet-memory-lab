@@ -349,6 +349,8 @@ def change_it(pending: dict, facts: list[dict] | None, backend, replies) -> Repl
     if current is None:
         return _failed(RuntimeError("That memory is no longer saved."))
     current_text = str(current.get("fact", "")).strip()
+    if current_text != str(pending.get("old_fact", "")).strip():
+        return _failed(RuntimeError("That memory changed. Please tell me the correction again."))
     if normalized_key(new_text) == normalized_key(current_text):
         spoken, error = _say(replies, "unchanged", current_text, new_text)
         if error is not None:
@@ -363,7 +365,7 @@ def change_it(pending: dict, facts: list[dict] | None, backend, replies) -> Repl
         return Reply(text=spoken or "", kind="duplicate")
     try:
         saved = backend.confirm_update(
-            {"id": fact_id, "old_fact": current_text, "new_fact": new_text}
+            {"id": fact_id, "old_fact": pending["old_fact"], "new_fact": new_text}
         )
     except Exception as exc:
         return _failed(exc)

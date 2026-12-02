@@ -16,3 +16,9 @@ memories.csv
 
 # OS files
 .DS_Store
+
+# Personal recall memory
+/.recall/
+
+# Downloaded local speech model
+models/

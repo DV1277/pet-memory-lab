@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import html
-import time
+import sys
+import uuid
 from pathlib import Path
 
 import streamlit as st
@@ -17,85 +18,14 @@ from thread_ui import (
     handle_message,
 )
 from memory_lab import make_paw_icon, render_memory_lab
+from ui_events import remember_event_id, validate_submit_event
+from ui_theme import theme_css
+from speech import decode_audio_event, transcribe_audio
 
-THINKING_PAUSE_SECONDS = 0.45
-_COMPOSER = components.declare_component(
-    "mic_composer",
-    path=str(Path(__file__).resolve().parent / "components" / "mic_composer"),
+_CONSOLE = components.declare_component(
+    "pet_console",
+    path=str(Path(__file__).resolve().parent / "components" / "pet_console"),
 )
-
-THREAD_CSS = """
-<style>
-  header[data-testid="stHeader"],
-  [data-testid="stSidebar"],
-  [data-testid="collapsedControl"] { display: none; }
-  div[data-testid="stMainBlockContainer"] {
-    max-width: 720px;
-    padding-top: 1.4rem;
-    min-height: 100vh;
-  }
-  div[data-testid="stMainBlockContainer"] > div[data-testid="stVerticalBlock"] {
-    min-height: calc(100vh - 3rem);
-    display: flex;
-    flex-direction: column;
-  }
-  .thread-title {
-    font-size: 1.55rem;
-    font-weight: 700;
-    color: #3D2C29;
-    margin: 0;
-    line-height: 1.2;
-  }
-  .pet-row, .you-row { display: flex; margin: 0.4rem 0; }
-  .you-row { justify-content: flex-end; }
-  .pet-bubble, .you-bubble {
-    max-width: 85%;
-    padding: 0.65rem 0.9rem;
-    line-height: 1.45;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .pet-bubble {
-    background: #D7EDD4;
-    color: #3D2C29;
-    border-radius: 16px 16px 16px 4px;
-  }
-  .you-bubble {
-    background: #E07A5F;
-    color: #ffffff;
-    border-radius: 16px 16px 4px 16px;
-  }
-  .thinking { letter-spacing: 0.18em; font-weight: 700; }
-  div[data-testid="stLayoutWrapper"]:has(.thread-title) [data-testid="stHorizontalBlock"] {
-    flex-wrap: nowrap !important;
-    align-items: center;
-  }
-  div[data-testid="stLayoutWrapper"]:has(.thread-title) [data-testid="stColumn"] {
-    min-width: 0 !important;
-  }
-  div[data-testid="stLayoutWrapper"]:has(.thread-title) [data-testid="stColumn"]:last-child {
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-  }
-  .st-key-mic_composer {
-    margin-top: auto;
-    position: sticky;
-    bottom: 0;
-    z-index: 20;
-    background: #E7F4E4;
-    padding-top: 0.75rem;
-  }
-</style>
-"""
-
-LAB_CSS = """
-<style>
-  header[data-testid="stHeader"],
-  [data-testid="stSidebar"],
-  [data-testid="collapsedControl"] { display: none; }
-</style>
-"""
 
 
 class LiveBackend:
@@ -117,7 +47,10 @@ def _init_state() -> None:
     st.session_state.setdefault("messages", [])
     st.session_state.setdefault("phase", "idle")
     st.session_state.setdefault("incoming", None)
-    st.session_state.setdefault("seen_nonce", "")
+    st.session_state.setdefault("session_id", uuid.uuid4().hex)
+    st.session_state.setdefault("handled_event_ids", [])
+    st.session_state.setdefault("ack_event_id", "")
+    st.session_state.setdefault("conversation_error", "")
     st.session_state.setdefault("saved_message", "")
     st.session_state.setdefault("search_query", "")
     st.session_state.setdefault("search_error", "")
@@ -132,17 +65,17 @@ def _next_message_id() -> int:
 
 def _bubble(role: str, text: str, thinking: bool = False) -> None:
     safe = html.escape(text)
-    if role == "pet":
-        klass = "pet-bubble thinking" if thinking else "pet-bubble"
-        st.markdown(
-            f'<div class="pet-row"><div class="{klass}">{safe}</div></div>',
-            unsafe_allow_html=True,
-        )
-    else:
-        st.markdown(
-            f'<div class="you-row"><div class="you-bubble">{safe}</div></div>',
-            unsafe_allow_html=True,
-        )
+    is_pet = role == "pet"
+    row = "pet-row" if is_pet else "you-row"
+    bubble = "pet-bubble" if is_pet else "you-bubble"
+    label = "Pip" if is_pet else "You"
+    content = "Thinking…" if thinking else safe
+    st.markdown(
+        f'<div class="{row}"><div class="{bubble}">'
+        f'<span class="bubble-speaker">{label}</span>'
+        f'<div class="bubble-text">{content}</div></div></div>',
+        unsafe_allow_html=True,
+    )
 
 
 def _last_pet() -> dict | None:
@@ -153,6 +86,10 @@ def _last_pet() -> dict | None:
 
 
 def _record_reply(reply) -> None:
+    st.session_state.conversation_error = (
+        "Pip couldn't finish that turn. Check that Ollama is running, then try again."
+        if reply.error else ""
+    )
     if reply.question:
         st.session_state.search_query = reply.question
         st.session_state.search_error = ""
@@ -255,46 +192,107 @@ def _render_chips(message: dict) -> None:
 
 
 def render_thread(facts, load_error) -> None:
-    st.markdown(THREAD_CSS, unsafe_allow_html=True)
-    title_col, link_col = st.columns([4, 2])
+    title_col, link_col = st.columns([4, 1], vertical_alignment="center")
     with title_col:
-        st.markdown('<p class="thread-title">Pet Memory Lab</p>', unsafe_allow_html=True)
+        st.markdown('<h1 class="pet-title">Pet Memory Lab</h1>', unsafe_allow_html=True)
+        st.markdown('<p class="pet-subtitle">A little company. A memory that stays.</p>', unsafe_allow_html=True)
     with link_col:
-        if st.button("Memory lab", type="tertiary", key="open-lab"):
+        if st.button("Memory lab", key="open-lab", use_container_width=True):
             st.session_state.screen = "lab"
             st.rerun()
+    count = len(facts) if facts is not None else None
+    count_text = "Memories unavailable" if count is None else f"{count} {'memory' if count == 1 else 'memories'} saved"
+    st.markdown(f'<span class="pet-count">{count_text}</span>', unsafe_allow_html=True)
+    if load_error is not None:
+        st.error("Saved memories couldn't be loaded. Refresh the page to reconnect before sending a message.")
+    elif st.session_state.conversation_error:
+        st.warning(st.session_state.conversation_error)
 
-    thinking = st.session_state.phase == "thinking" and st.session_state.incoming
+    thinking = bool(st.session_state.phase == "thinking" and st.session_state.incoming)
     incoming = st.session_state.incoming or {}
-    if thinking:
-        _render_history(extra_user=str(incoming.get("bubble", "")), thinking=True)
-    else:
-        _render_history()
-        if st.session_state.messages:
-            last = st.session_state.messages[-1]
-            if last.get("role") == "pet":
+    last = _last_pet()
+    reply_data = None if last is None else {
+        "id": last["id"], "text": last.get("text", ""), "kind": last.get("kind", "")
+    }
+    phase = "thinking" if thinking else (
+        "error" if load_error is not None or st.session_state.conversation_error else "idle"
+    )
+    with st.container(key="pet-layout"):
+        scene_col, chat_col = st.columns([11, 9], gap="large")
+        with scene_col:
+            event = _CONSOLE(
+                protocol=1,
+                session_id=st.session_state.session_id,
+                phase=phase,
+                disabled=thinking or facts is None,
+                memory_count=count or 0,
+                pet_name="Pip",
+                reply=reply_data,
+                ack_event_id=st.session_state.ack_event_id,
+                transcript=st.session_state.get("transcript"),
+                default=None,
+                key="pet-console",
+            )
+        with chat_col:
+            st.markdown('<h2 class="pet-section-title">Your conversation</h2>', unsafe_allow_html=True)
+            st.markdown('<p class="pet-conversation-note">Talk or type. Pip remembers what you share.</p>', unsafe_allow_html=True)
+            with st.container(height=460, border=False, key="conversation-history"):
+                if not st.session_state.messages and not thinking:
+                    st.markdown(
+                        '<div class="welcome-title">Meet Pip.</div>'
+                        '<p class="welcome-copy">Tell your new companion a little about yourself, '
+                        'then ask what it remembers. Use Talk for an editable transcript, or type a message.</p>'
+                        '<div class="welcome-example"><strong>Start with a fact</strong><br>'
+                        '“My favorite drink is matcha.”</div>'
+                        '<div class="welcome-example"><strong>Ask about it</strong><br>'
+                        '“What do I like to drink?”</div>'
+                        '<div class="welcome-example"><strong>Change your mind</strong><br>'
+                        'Tell Pip what changed, then choose Change it or Keep both.</div>',
+                        unsafe_allow_html=True,
+                    )
+                _render_history(
+                    extra_user=str(incoming.get("bubble", "")) if thinking else None,
+                    thinking=thinking,
+                )
+            if not thinking and last:
                 _render_chips(last)
 
-    event = _COMPOSER(
-        placeholder=COMPOSER_PLACEHOLDER,
-        listening_label=LISTENING_MARK,
-        default=None,
-        key="mic_composer",
-    )
+    if isinstance(event, dict) and event.get("type") == "transcribe":
+        audio_id = event.get("event_id")
+        if isinstance(audio_id, str) and audio_id not in st.session_state.handled_event_ids:
+            st.session_state.handled_event_ids = remember_event_id(audio_id, st.session_state.handled_event_ids)
+            result = {"id": audio_id, "text": "", "error": ""}
+            try:
+                audio = decode_audio_event(event)
+                if thinking:
+                    raise ValueError("Wait for Pip to finish, then record again.")
+                with st.spinner("Transcribing your recording locally…"):
+                    result["text"] = transcribe_audio(audio)
+                if not result["text"]:
+                    result["error"] = "No speech detected. Try recording again, or type."
+            except Exception as exc:
+                print(f"[pet-memory-lab] transcription failed: {exc!r}", file=sys.stderr)
+                result["error"] = "Could not transcribe this recording. Try again, or type your message."
+            st.session_state.transcript = result
+            st.rerun()
+
+    # A component value remains present on subsequent reruns. Consume its ID
+    # before any backend work. Events arriving while busy are acknowledged and
+    # discarded rather than being replayed as soon as processing ends.
+    candidate = validate_submit_event(event, handled_ids=st.session_state.handled_event_ids)
+    if candidate is not None:
+        st.session_state.handled_event_ids = remember_event_id(
+            candidate["event_id"], st.session_state.handled_event_ids
+        )
+        st.session_state.ack_event_id = candidate["event_id"]
+        if not thinking and facts is not None:
+            _start_text(candidate["text"])
     if thinking:
-        time.sleep(THINKING_PAUSE_SECONDS)
         _resolve_incoming(facts)
         st.rerun()
 
-    if isinstance(event, dict):
-        nonce = str(event.get("nonce") or "")
-        if nonce and nonce != st.session_state.seen_nonce:
-            st.session_state.seen_nonce = nonce
-            _start_text(str(event.get("text") or ""))
-
 
 def render_lab_link_back() -> None:
-    st.markdown(LAB_CSS, unsafe_allow_html=True)
     _, link_col = st.columns([8, 1])
     with link_col:
         if st.button("Back", type="tertiary", key="back-thread"):
@@ -316,6 +314,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 _init_state()
+st.markdown(theme_css(), unsafe_allow_html=True)
 
 facts, load_error = _load_facts()
 if st.session_state.screen == "lab":

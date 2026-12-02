@@ -61,13 +61,12 @@ def render_header(facts: list[dict] | None) -> None:
     label = memory_count_label(facts)
     st.markdown(
         f"""
-        <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:18px 22px;border-radius:16px;background:#D7EDD4;border:1px solid #C3DCC0;">
-          <div style="flex:0 0 auto;line-height:0;">{PAW_SVG}</div>
-          <div style="flex:1;min-width:220px;">
-            <div style="font-size:2rem;font-weight:700;color:#3D2C29;line-height:1.15;">Pet Memory Lab</div>
-            <div style="margin-top:6px;color:#3D2C29;font-size:1rem;">{HEADER_INTRO}</div>
+        <div class="lab-header">
+          <div class="lab-header-copy">
+            <h1>Memory lab</h1>
+            <p>{HEADER_INTRO}</p>
           </div>
-          <div style="flex:0 0 auto;background:#81B29A;color:#ffffff;border-radius:999px;padding:8px 14px;font-weight:600;">{label}</div>
+          <div class="lab-count">{label}</div>
         </div>
         """,
         unsafe_allow_html=True,

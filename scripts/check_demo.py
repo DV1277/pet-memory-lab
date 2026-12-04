@@ -24,7 +24,7 @@ def main():
     project = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="pet-demo-check-") as temporary:
         work = Path(temporary)
-        for name in ("dashboard.py", "speech.py", "memory.py", "conversation.py", "thread_ui.py",
+        for name in ("dashboard.py", "speech.py", "tts.py", "memory.py", "conversation.py", "thread_ui.py",
                      "matching.py", "memory_lab.py", "ui_events.py", "ui_theme.py"):
             shutil.copy2(project / name, work / name)
         shutil.copytree(project / "components", work / "components")
@@ -87,6 +87,16 @@ def main():
                         "assert 'evening' in facts[0]['fact']; "
                         "print('PASS: persistence after process restart')"],
                        cwd=work, env=os.environ.copy(), check=True)
+        memory.add_fact("I love football")
+        reply = turn("What sport do I play?", "answer")
+        assert "football" in reply["text"].casefold(), reply
+        assert "haven't saved whether" in reply["text"], reply
+        memory.add_fact("I like The Weeknd's music.")
+        memory.add_fact("My dog likes listening to music.")
+        reply = turn("What music do I listen to?", "answer")
+        assert "weeknd" in reply["text"].casefold(), reply
+        assert "my dog likes" not in reply["text"].casefold(), reply
+        turn("What is my passport number?", "unsure")
         print("PASS: real-model chat, update confirmation, rejected questions, navigation/history, idle rerun, and persistence.")
 
 

@@ -174,10 +174,9 @@ def judge(
     find_candidates=None,
     supports=None,
 ) -> Judgment:
-    """Use Carlos's search_facts as the accept gate. Do not choose his cutoff.
+    """Use shared semantic selection; legacy backends can supply a support check.
 
-    The nearest candidate still comes back for Memory lab when search_facts
-    rejects the match. supports_answer, when passed, is his Gemma check.
+    Rejected searches still expose the nearest candidate in Memory Lab.
     """
     if not facts:
         return Judgment(status="nothing_saved", keyword_hits=[], hit=None)

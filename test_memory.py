@@ -113,3 +113,28 @@ class MemoryTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result["id"], saved["id"])
         self.assertEqual(result["relation"], "direct")
+
+    def test_conditional_sweet_survives_drink_distractors(self):
+        saved = self.memory.add_fact("Chocolate is my favorite, but only on Fridays.")
+        self.memory.add_fact("My favorite drink is matcha.")
+        self.memory.add_fact("My favorite drink is coffee.")
+        result = self.memory.search_facts("What's my favorite sweet?")
+        self.assertIsNotNone(result)
+        self.assertEqual(result["id"], saved["id"])
+        self.assertIn(saved["fact"], result["answer"])
+        self.assertIn("only on Fridays", result["answer"])
+
+    def test_seasonal_category_preference_retains_condition(self):
+        saved = self.memory.add_fact("Mango ice cream is my favorite during summer.")
+        result = self.memory.search_facts("What is my favorite dessert?")
+        self.assertIsNotNone(result)
+        self.assertEqual(result["id"], saved["id"])
+        self.assertIn("during summer", result["answer"])
+
+    def test_conditional_pet_preference_is_not_owners_preference(self):
+        self.memory.add_fact("My dog's favorite treat is peanut butter, but only after walks.")
+        self.assertIsNone(self.memory.search_facts("What's my favorite sweet?"))
+
+    def test_negated_preference_does_not_supply_favorite(self):
+        self.memory.add_fact("Chocolate is not my favorite sweet.")
+        self.assertIsNone(self.memory.search_facts("What's my favorite sweet?"))

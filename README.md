@@ -75,7 +75,9 @@ Pip combines local memory/conversation models with hosted speech recognition:
 fetches up to eight candidates; raw squared-L2 distance ranks similarity rather
 than acting as a universal rejection threshold. Gemma checks the subject and
 requested detail across those candidates, returning evidence copied from the
-selected fact. The reply quotes the full saved wording. Wrong-subject, unrelated,
+selected fact. Favorite/preference questions recognize category relationships
+(such as a dessert being a sweet) and retain conditions such as “only on Fridays.”
+The reply quotes the full saved wording. Wrong-subject, unrelated,
 missing-detail, and conflicting answers should remain unanswered.
 
 A related sport/activity preference can be recalled with a qualification: “I love

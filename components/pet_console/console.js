@@ -10,8 +10,11 @@
     recognition: null, recognitionVersion: 0, audioVersion: 0,
     happyUntil: 0, draftReady: false, audioActivated: false, initialized: false,
     lastReplyKey: '', petName: 'Pip', pendingTimer: null,
-    recorder: null, recordTimer: null, transcribing: ''
+    recorder: null, recordTimer: null, transcribing: '',
+    elevenlabs: false, audio: null, pendingAudio: null, speechTimer: null, audioLoading: false,
+    autoSpeakKey: ''
   };
+  const audioCache = new Map();
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   const hasSpeech = !!(window.speechSynthesis && window.SpeechSynthesisUtterance);
   const post = (type, data = {}) => window.parent.postMessage(
@@ -31,8 +34,9 @@
     input.disabled = working;
     send.disabled = working || !input.value.trim();
     talk.disabled = working;
-    read.disabled = working || !hasSpeech || !state.reply || !state.reply.text;
-    stop.disabled = !state.speaking;
+    read.disabled = working || state.audioLoading || !(hasSpeech || state.elevenlabs) || !state.reply || !state.reply.text;
+    stop.disabled = !(state.speaking || state.audioLoading);
+    voice.disabled = !(hasSpeech || state.elevenlabs);
     $('pet-button').disabled = working;
     talk.setAttribute('aria-pressed', String(state.listening || state.startingMic));
     $('talk-label').textContent = state.listening || state.startingMic ? 'Stop listening' : 'Talk';
@@ -41,6 +45,7 @@
     if (state.transcribing) { pose = 'thinking'; label = 'Transcribing…'; }
     else if (working) { pose = 'thinking'; label = 'Thinking…'; }
     else if (state.phase === 'error') { pose = 'error'; label = 'Connection problem'; }
+    else if (state.audioLoading) { pose = 'thinking'; label = 'Preparing Pip’s voice…'; }
     else if (state.speaking) { pose = 'speaking'; label = 'Speaking'; }
     else if (state.listening) { pose = 'listening'; label = 'Listening…'; }
     else if (state.startingMic) { pose = 'listening'; label = 'Opening microphone…'; }
@@ -69,17 +74,48 @@
   function stopSpeech() {
     state.audioVersion++;
     state.speaking = false;
+    state.audioLoading = false;
+    state.pendingAudio = null;
+    state.autoSpeakKey = '';
+    window.clearTimeout(state.speechTimer);
+    if (state.audio) {
+      state.audio.onplaying = state.audio.onended = state.audio.onerror = null;
+      state.audio.pause(); state.audio.src = ''; state.audio = null;
+    }
     if (hasSpeech) window.speechSynthesis.cancel();
     refresh();
   }
   function speakReply() {
-    if (!hasSpeech) { announce('Spoken replies are unavailable in this browser. You can still read every reply.'); return; }
+    if (!(hasSpeech || state.elevenlabs)) { announce('Spoken replies are unavailable in this browser. You can still read every reply.'); return; }
     if (busy() || !state.reply || !state.reply.text) return;
     stopRecognition();
     stopSpeech();
     announce('');
     state.audioActivated = true;
     const version = state.audioVersion;
+    const key = replyKey(state.reply);
+    store(`pip-spoken:${state.session}`, key);
+    if (state.elevenlabs) {
+      const cached = audioCache.get(key);
+      if (cached) { playCloudAudio(cached, version); return; }
+      const eventId = `speak-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      state.pendingAudio = { id: eventId, key, version };
+      state.audioLoading = true; refresh();
+      state.speechTimer = window.setTimeout(() => {
+        if (version !== state.audioVersion || !state.pendingAudio) return;
+        state.pendingAudio = null; state.audioLoading = false;
+        announce('ElevenLabs took too long. Using the browser voice.');
+        browserSpeech(version);
+      }, 22000);
+      post('streamlit:setComponentValue', { value: {
+        protocol: 1, event_id: eventId, type: 'speak', reply_id: state.reply.id
+      }});
+      return;
+    }
+    browserSpeech(version);
+  }
+  function browserSpeech(version) {
+    if (!hasSpeech || version !== state.audioVersion) { refresh(); return; }
     const utterance = new SpeechSynthesisUtterance(state.reply.text);
     utterance.lang = 'en-US';
     utterance.rate = 0.96;
@@ -94,13 +130,34 @@
       if (!['canceled', 'interrupted'].includes(event.error)) announce('Audio could not start. Try Read reply, or read the conversation.');
       refresh();
     };
-    // Mark before playback: a rerun never queues the same response twice.
-    const key = replyKey(state.reply);
-    store(`pip-spoken:${state.session}`, key);
     window.speechSynthesis.speak(utterance);
   }
-  // Local recording: the browser records, Python transcribes with faster-whisper
-  // (speech.py). Needs no cloud speech service, so it works in Brave and offline.
+  function playCloudAudio(base64, version) {
+    if (version !== state.audioVersion) return;
+    const audio = new Audio(`data:audio/mpeg;base64,${base64}`);
+    state.audio = audio; state.audioLoading = true;
+    audio.onplaying = () => {
+      if (version !== state.audioVersion) return;
+      state.audioLoading = false; state.speaking = true; refresh();
+    };
+    audio.onended = () => {
+      if (version !== state.audioVersion) return;
+      state.speaking = false; state.audioLoading = false; state.audio = null; refresh();
+    };
+    audio.onerror = () => {
+      if (version !== state.audioVersion) return;
+      state.speaking = false; state.audioLoading = false; state.audio = null;
+      announce('The audio could not play. Try Read reply again, or read the text.'); refresh();
+    };
+    audio.play().catch(() => {
+      if (version !== state.audioVersion) return;
+      state.speaking = false; state.audioLoading = false; state.audio = null;
+      announce('Press Read reply to allow audio playback.'); refresh();
+    });
+    refresh();
+  }
+  // The browser records; Python sends bounded audio to ElevenLabs Scribe.
+  // Credentials stay on the server. Transcripts remain editable before Send.
   const canRecord = !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   const MAX_RECORD_MS = 30000;
   function releaseRecorder() {
@@ -121,7 +178,7 @@
       const audio = String(reader.result).split(',')[1] || '';
       const eventId = window.crypto && crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
       state.transcribing = eventId;
-      announce('Transcribing on this computer…');
+      announce('Transcribing with ElevenLabs Scribe…');
       window.clearTimeout(state.transcribeTimer);
       state.transcribeTimer = window.setTimeout(() => {
         if (state.transcribing !== eventId) return;
@@ -166,7 +223,7 @@
     };
     rec.start();
     state.startingMic = false; state.listening = true;
-    announce('Listening… press Stop listening when you’re done.');
+    announce('Listening… press Stop listening when done. Audio is transcribed by ElevenLabs.');
     state.recordTimer = window.setTimeout(() => { if (state.recorder === rec && rec.state === 'recording') rec.stop(); }, MAX_RECORD_MS);
     refresh();
   }
@@ -275,6 +332,7 @@
     }
     state.phase = String(args.phase || 'idle');
     state.disabled = !!(hostDisabled || args.disabled);
+    state.elevenlabs = !!args.elevenlabs_enabled;
     state.petName = String(args.pet_name || 'Pip');
     $('room-name').textContent = `${state.petName}'s place`;
     $('pet-button').textContent = `Pet ${state.petName}`;
@@ -303,14 +361,39 @@
     const reply = args.reply;
     state.reply = reply && typeof reply.text === 'string' ? reply : null;
     const key = replyKey(state.reply);
+    const speech = args.speech_audio;
+    if (state.pendingAudio && speech && speech.id === state.pendingAudio.id && !busy()) {
+      const pending = state.pendingAudio;
+      state.pendingAudio = null; state.audioLoading = false;
+      window.clearTimeout(state.speechTimer);
+      if (pending.version === state.audioVersion && pending.key === key && speech.reply_id === state.reply.id) {
+        if (typeof speech.audio === 'string' && speech.audio && speech.audio.length <= 2700000) {
+          audioCache.set(key, speech.audio);
+          if (audioCache.size > 12) audioCache.delete(audioCache.keys().next().value);
+          playCloudAudio(speech.audio, pending.version);
+        } else {
+          announce(`${speech.error || 'ElevenLabs could not generate audio.'} ${hasSpeech ? 'Using the browser voice.' : 'You can still read the reply.'}`);
+          browserSpeech(pending.version);
+        }
+      }
+    }
     if (key && key !== state.lastReplyKey) {
       state.lastReplyKey = key; store(`pip-seen:${state.session}`, key);
       if (!first && state.reply && ['saved', 'changed', 'kept_both'].includes(state.reply.kind)) {
         state.happyUntil = Date.now() + 1600; window.setTimeout(refresh, 1650);
       }
-      if (!first && voice.checked && state.audioActivated && !busy() && stored(`pip-spoken:${state.session}`) !== key) speakReply();
+      if (!first && voice.checked && state.audioActivated && stored(`pip-spoken:${state.session}`) !== key) state.autoSpeakKey = key;
     }
-    if (state.disabled || state.phase === 'thinking') { stopRecognition(); stopSpeech(); }
+    if (state.autoSpeakKey && state.autoSpeakKey === key && !busy()) {
+      state.autoSpeakKey = '';
+      if (voice.checked && state.audioActivated && stored(`pip-spoken:${state.session}`) !== key) speakReply();
+    }
+    if (state.disabled || state.phase === 'thinking') {
+      stopRecognition();
+      // Streamlit temporarily disables components while fulfilling a speech
+      // request. Keep that request alive; a real conversation turn cancels it.
+      if ((!state.pendingAudio && !state.autoSpeakKey) || args.disabled || state.phase === 'thinking') stopSpeech();
+    }
     $('suggestions').hidden = !!state.reply;
     refresh(); height();
   }
@@ -329,6 +412,5 @@
   window.addEventListener('pagehide', () => {
     stopRecognition(); stopSpeech(); window.clearInterval(readyTimer); window.clearTimeout(state.pendingTimer);
   });
-  if (!hasSpeech) { voice.disabled = true; voice.title = 'Speech synthesis is unavailable in this browser'; }
   refresh(); height();
 })();

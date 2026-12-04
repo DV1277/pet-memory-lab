@@ -44,12 +44,13 @@ When no memory fits, Pip says **"I'm not sure."** It doesn't make an answer up.
 
 ## 🔧 How it works
 
-Everything runs on one laptop. There are no paid APIs and no cloud database.
+Memory storage and conversation run on your laptop. Voice input and expressive
+voice replies use ElevenLabs; there is no cloud database.
 
 ```
  INPUT          HEAR             THINK                 RECALL               REPLY
  Talk or type → speech to text → save, ask or update? → search memories → Pip answers
- mic · text     faster-whisper   Gemma 3 4B (Ollama)   MiniLM + Chroma      Streamlit + pixel console
+ mic · text     ElevenLabs Scribe Gemma 3 4B (Ollama)   MiniLM + Chroma      Streamlit + pixel console
 ```
 
 | Piece | What we used |
@@ -62,22 +63,25 @@ Everything runs on one laptop. There are no paid APIs and no cloud database.
 
 ## 🧠 AI integration
 
-Pip uses four small models that run locally. Together they produce one honest answer.
+Pip combines local memory/conversation models with hosted speech recognition:
 
 | Model | Job |
 | --- | --- |
-| `all-MiniLM-L6-v2` | Turns facts and questions into vectors, so "drink" finds "matcha" |
-| `qnli-distilroberta` | Checks that the fact actually answers the question |
-| Gemma 3 4B | Reads intent, double-checks support and writes Pip's reply |
-| `whisper base.en` | Transcribes your voice offline, even in a loud room |
+| `all-MiniLM-L6-v2` | Retrieves semantically similar saved facts |
+| Gemma 3 4B | Reads intent and selects a fact by subject and requested detail |
+| ElevenLabs `scribe_v3` | Transcribes recorded speech using your ElevenLabs account |
 
-**The trust gate.** Pip answers only when all three checks pass:
+**Retrieval.** Chat and Memory Lab share the same selection step. The retriever
+fetches up to eight candidates; raw squared-L2 distance ranks similarity rather
+than acting as a universal rejection threshold. Gemma checks the subject and
+requested detail across those candidates, returning evidence copied from the
+selected fact. The reply quotes the full saved wording. Wrong-subject, unrelated,
+missing-detail, and conflicting answers should remain unanswered.
 
-1. The closest memory is within distance **1.2**.
-2. The answer-support score is **≥ 0.9**.
-3. Gemma agrees that the fact answers the question.
-
-If any check fails, Pip says "I'm not sure." For first-person questions like "What's my name?", Pip also retries against memories about you, not your pet, before it answers.
+A related sport/activity preference can be recalled with a qualification: “I love
+football” is useful for “What sport do I play?”, but does not establish that you
+play it. The reply states that distinction. This changes retrieval and selection;
+it does not train or fine-tune the embedding model's weights.
 
 ## 🎬 Demo in five moves
 
@@ -95,10 +99,10 @@ Memory lab, linked from the corner, shows the saved facts with their ids, the ke
 
 | Challenge | What went wrong | How we fixed it |
 | --- | --- | --- |
-| Nearest ≠ right | Unrelated questions still pulled the closest fact | A distance cutoff and answer-support checks |
+| Nearest ≠ right | Unrelated questions still pulled the closest fact | Subject/detail checks and grounded evidence |
 | Owner vs. dog | "What's my name?" matched facts about the dog | Re-ranking and a subject check in Gemma |
 | Update or duplicate? | New lines piled up next to old versions | Confirm before changing, with Change it or Keep both |
-| Slow and offline | Replies took about 10 s, and browser voice failed without Wi-Fi | A warm-up turn and on-device Whisper |
+| Voice recognition | The small CPU transcription model missed speech | Hosted Scribe v3 with an editable draft |
 
 ## 🚀 Next level
 
@@ -130,11 +134,10 @@ You need Python 3 and [Ollama](https://ollama.com/download). On macOS, install O
    ollama pull gemma3:4b
    ```
 
-3. Download the retrieval models and the speech model. This is about 145 MB for speech and runs once:
+3. Download the local retrieval model once:
 
    ```bash
-   python -c 'import memory; memory.answer_checker(); print("Retrieval models ready")'
-   python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-base.en', local_dir='models/whisper-base.en')"
+   python -c 'import memory; print("Retrieval model ready")'
    ```
 
 4. Run the app:
@@ -149,7 +152,7 @@ Open http://127.0.0.1:8501. Once the models are cached, you can run `HF_HUB_OFFL
 
 | Button | What it does |
 | --- | --- |
-| **Talk** | Records up to 30 s and transcribes it on your computer into an editable message. Works offline and in Brave. |
+| **Talk** | Records up to 30 s and transcribes through ElevenLabs Scribe v3 into an editable message. Needs internet and a key with Speech to Text access. |
 | **Send** | Sends your typed or transcribed message |
 | **Pet Pip** | Makes Pip react |
 | **Read reply** | Speaks the latest answer aloud |
@@ -158,10 +161,29 @@ Open http://127.0.0.1:8501. Once the models are cached, you can run `HF_HUB_OFFL
 
 The microphone needs your permission, and text chat always works.
 
+### Pip's ElevenLabs voice
+
+Spoken replies use **Jessica — Playful, Bright, Warm** when an ElevenLabs key is configured.
+Add these settings to the gitignored `.streamlit/secrets.toml` (or environment variables):
+
+```toml
+ELEVENLABS_API_KEY = "your-api-key"
+ELEVENLABS_VOICE_ID = "cgSgspJ2msm6clMCkdW9"
+ELEVENLABS_MODEL_ID = "eleven_flash_v2_5"
+```
+
+Click **Read reply** for the current answer, or enable **Voice replies** for future answers.
+Requested reply text and microphone recordings submitted with Talk are sent to ElevenLabs. The API key remains server-side. Transcription uses `scribe_v3` with automatic language detection; review or edit the transcript before Send. Both speech directions use your account allowance.
+The API key stays on the Python server. Generated clips are cached in memory to avoid repeat charges,
+and **Stop audio** also cancels a pending playback. Text-to-speech authentication, network or quota failures
+fall back to browser speech with a visible notice. Text remains available if playback is blocked.
+ElevenLabs needs internet access and uses your account's credits; without a key, browser speech works as before.
+
 ### ✅ Verify
 
 ```bash
-python -m unittest test_memory test_conversation test_ui_events -v
+python -m unittest test_memory test_conversation test_ui_events test_tts test_speech -v
+node scripts/check_tts_controls.cjs
 python scripts/check_demo.py
 ```
 
@@ -179,7 +201,7 @@ You can also chat in the terminal with `python conversation.py`. Type `/quit` to
 | `conversation.py` | Gemma prompts: intent, answer support and replies |
 | `memory.py` | Chroma storage, search and the trust-gate checks |
 | `matching.py` | Keyword baseline |
-| `speech.py` | Offline transcription with faster-whisper |
+| `speech.py` | Bounded ElevenLabs Scribe v3 transcription |
 | `memory_lab.py` | Memory lab screen |
 | `UI_PLAN.md` | Design reference and component event contract |
 

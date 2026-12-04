@@ -75,3 +75,41 @@ class MemoryTests(unittest.TestCase):
         self.assertIsNone(
             self.memory.search_facts("How far do I walk my dog?")
         )
+
+    def test_sport_preference_is_recalled_with_qualification(self):
+        saved = self.memory.add_fact("I love football")
+        result = self.memory.search_facts("What sport do I play?")
+        self.assertIsNotNone(result)
+        self.assertEqual(result["id"], saved["id"])
+        self.assertEqual(result["relation"], "related")
+        self.assertIn("I love football", result["answer"])
+        self.assertIn("haven't saved whether", result["answer"])
+
+    def test_artist_survives_generic_pet_music_distractor(self):
+        saved = self.memory.add_fact("I like The Weeknd's music.")
+        self.memory.add_fact("My dog likes listening to music.")
+        for question in ("What music do I listen to?", "What artist do I like?"):
+            with self.subTest(question=question):
+                result = self.memory.search_facts(question)
+                self.assertIsNotNone(result)
+                self.assertEqual(result["id"], saved["id"])
+
+    def test_single_wrong_subject_is_not_accepted(self):
+        self.memory.add_fact("My dog loves football.")
+        self.assertIsNone(self.memory.search_facts("What sport do I play?"))
+
+    def test_generic_music_preference_does_not_invent_artist(self):
+        self.memory.add_fact("I like listening to music.")
+        self.assertIsNone(self.memory.search_facts("What artist do I like?"))
+
+    def test_conflicting_answers_are_not_arbitrarily_selected(self):
+        self.memory.add_fact("My dog's name is Luna.")
+        self.memory.add_fact("My dog's name is Astro.")
+        self.assertIsNone(self.memory.search_facts("What is my dog's name?"))
+
+    def test_paraphrased_direct_sport_recall(self):
+        saved = self.memory.add_fact("I play basketball every weekend.")
+        result = self.memory.search_facts("Which sport do I play?")
+        self.assertIsNotNone(result)
+        self.assertEqual(result["id"], saved["id"])
+        self.assertEqual(result["relation"], "direct")

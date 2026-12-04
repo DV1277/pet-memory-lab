@@ -1,11 +1,10 @@
-from sentence_transformers import SentenceTransformer, CrossEncoder
+from sentence_transformers import SentenceTransformer
 import chromadb
 import uuid
 from pathlib import Path
 import numpy as np
 import csv
 import warnings
-from functools import lru_cache
 
 model = SentenceTransformer("all-MiniLM-L6-v2")
 project_dir = Path(__file__).resolve().parent
@@ -32,10 +31,6 @@ def list_facts():
     for fact_id, fact in zip(fact_records["ids"], fact_records["documents"]):
         memories.append({"id": fact_id, "fact": fact})
     return memories
-
-@lru_cache(maxsize = 1)
-def answer_checker():
-    return CrossEncoder("cross-encoder/qnli-distilroberta-base")
 
 def find_candidates(question, limit=2, where_document=None):
     """Return the nearest stored fact and id, none when collection is currently empty"""
@@ -72,35 +67,26 @@ def find_candidates(question, limit=2, where_document=None):
     candidates.sort(key=lambda candidate: candidate["rerank_distance"])
     return candidates
 
-def search_facts(question, *, support_cutoff=0.9, max_checked=1):
-    """Find a candidate that answers the question using the requested cutoff."""
-    candidates = find_candidates(question)
+def search_facts(question):
+    """Retrieve broadly, then check the subject and requested detail together.
+
+    Raw squared-L2 distances are rankings, not calibrated probabilities. A QNLI
+    entailment cutoff also rejects useful related memories, so neither vetoes a
+    candidate before the semantic selection step shared by chat and Memory Lab.
+    """
+    candidates = find_candidates(question, limit=8)
     if not candidates:
         return None
+    from conversation import select_memory
 
-    top = None
-    for candidate in candidates[:max_checked]:
-        if candidate["distance"] > 1.2:
-            continue
-
-        support = answer_checker().predict([(question, candidate["fact"])])[0]
-        if support >= support_cutoff:
-            top = candidate
-            break
-
-    if top is None:
+    selected = select_memory(question, candidates)
+    if selected is None:
         return None
+    runner_up = next((item for item in candidates if item["id"] != selected["id"]), None)
+    return {**selected, "runner_up": runner_up,
+            "distance_gap": (runner_up["rerank_distance"] - selected["rerank_distance"]
+                             if runner_up is not None else None)}
 
-    runner_up = candidates[1] if top is candidates[0] and len(candidates) > 1 else None
-    return {"id": top["id"],
-            "fact": top["fact"],
-            "distance": top["distance"],
-            "runner_up": runner_up,
-            "distance_gap": (
-                runner_up["rerank_distance"] - top["rerank_distance"]
-                if runner_up is not None else None
-            ),
-        }
 
 def suggest_updates(new_fact):
     return [

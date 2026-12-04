@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import base64
 import sys
 import uuid
 from pathlib import Path
@@ -8,8 +9,7 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
-from memory import add_fact, confirm_update, list_facts, search_facts, update_fact, answer_checker
-answer_checker()
+from memory import add_fact, confirm_update, list_facts, search_facts, update_fact
 from thread_ui import (
     CHIP_ASK,
     COMPOSER_PLACEHOLDER,
@@ -21,7 +21,19 @@ from thread_ui import (
 from memory_lab import make_paw_icon, render_memory_lab
 from ui_events import remember_event_id, validate_submit_event
 from ui_theme import theme_css
-from speech import decode_audio_event, transcribe_audio
+from speech import TranscriptionError, decode_audio_event, transcribe_audio
+from tts import SpeechError, speech_config, synthesize, validate_speech_event
+
+
+def _speech_config():
+    # Keep the key server-side. Never pass it to the custom component.
+    try:
+        secrets = {name: st.secrets.get(name, "") for name in (
+            "ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID", "ELEVENLABS_MODEL_ID"
+        )}
+    except FileNotFoundError:
+        secrets = {}
+    return speech_config(secrets)
 
 _CONSOLE = components.declare_component(
     "pet_console",
@@ -223,6 +235,7 @@ def render_thread(facts, load_error) -> None:
     phase = "thinking" if thinking else (
         "error" if load_error is not None or st.session_state.conversation_error else "idle"
     )
+    tts_config = _speech_config()
     with st.container(key="pet-layout"):
         scene_col, chat_col = st.columns([11, 9], gap="large")
         with scene_col:
@@ -236,6 +249,8 @@ def render_thread(facts, load_error) -> None:
                 reply=reply_data,
                 ack_event_id=st.session_state.ack_event_id,
                 transcript=st.session_state.get("transcript"),
+                elevenlabs_enabled=bool(tts_config.api_key),
+                speech_audio=st.session_state.get("speech_audio"),
                 default=None,
                 key="pet-console",
             )
@@ -263,6 +278,22 @@ def render_thread(facts, load_error) -> None:
             if not thinking and last:
                 _render_chips(last)
 
+    speech_event = validate_speech_event(
+        event, reply_data, st.session_state.handled_event_ids,
+        busy=thinking or facts is None,
+    )
+    if speech_event is not None:
+        st.session_state.handled_event_ids = remember_event_id(
+            speech_event["event_id"], st.session_state.handled_event_ids
+        )
+        result = {"id": speech_event["event_id"], "reply_id": speech_event["reply_id"], "audio": "", "error": ""}
+        try:
+            result["audio"] = base64.b64encode(synthesize(speech_event["text"], tts_config)).decode("ascii")
+        except SpeechError as exc:
+            result["error"] = str(exc)
+        st.session_state.speech_audio = result
+        st.rerun()
+
     if isinstance(event, dict) and event.get("type") == "transcribe":
         audio_id = event.get("event_id")
         if isinstance(audio_id, str) and audio_id not in st.session_state.handled_event_ids:
@@ -272,10 +303,12 @@ def render_thread(facts, load_error) -> None:
                 audio = decode_audio_event(event)
                 if thinking:
                     raise ValueError("Wait for Pip to finish, then record again.")
-                with st.spinner("Transcribing your recording locally…"):
-                    result["text"] = transcribe_audio(audio)
+                with st.spinner("Transcribing with ElevenLabs Scribe…"):
+                    result["text"] = transcribe_audio(audio, api_key=tts_config.api_key)
                 if not result["text"]:
                     result["error"] = "No speech detected. Try recording again, or type."
+            except (TranscriptionError, ValueError) as exc:
+                result["error"] = str(exc)
             except Exception as exc:
                 print(f"[pet-memory-lab] transcription failed: {exc!r}", file=sys.stderr)
                 result["error"] = "Could not transcribe this recording. Try again, or type your message."

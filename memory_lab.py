@@ -172,7 +172,9 @@ def render_results(facts: list[dict], query: str) -> None:
             if distance is not None:
                 st.metric("Distance", distance, help="Smaller means a closer match.")
             show_hit(embedding_hit)
-            st.caption("The nearest memory can still be off topic.")
+            if judged.status == "accepted" and embedding_hit.get("answer"):
+                st.success(embedding_hit["answer"])
+            st.caption("Distance ranks similarity; acceptance checks the subject and requested detail.")
             if keyword_hits:
                 same = str(embedding_hit.get("id")) == str(keyword_hits[0].get("id"))
                 if same:
